@@ -4,6 +4,36 @@ Native Kotlin + Jetpack Compose + Media3 (ExoPlayer) client for [Reelpeer](https
 
 Because Android plays MKV, H.264, HEVC, multi-channel audio, and embedded subtitles directly on-device via Media3, this client streams raw video straight from your Reelpeer server (`/stream/...`) with **zero server-side ffmpeg transcoding required** — ideal for low-power ARM servers.
 
+```mermaid
+flowchart TB
+    subgraph Device["Android Phone, Tablet & Android TV"]
+        direction LR
+        UI["Jetpack Compose UI (Phone Bar / TV Rail · Spotlight · PIN)"]
+        Player["Media3 ExoPlayer (OkHttp · Jellyfin FFmpeg Audio)"]
+        Ext["External Player (VLC / MX fallback)"]
+    end
+
+    subgraph Server["Self-Hosted Reelpeer Server (:8772)"]
+        direction LR
+        API["REST API (Profiles · Catalogue · Search · Progress)"]
+        Stream["/stream/... (Direct Range proxy · zero server FFmpeg)"]
+    end
+
+    subgraph Engine["Torrent Engine (Internal)"]
+        Eng["TorrServer RAM (:8090) or rqbit Disk (:3030)"]
+    end
+
+    UI <-->|"Cookie auth & JSON"| API
+    UI -->|"Auto-pick / Season-pack / Resume"| Player
+    UI -.->|"Open externally"| Ext
+
+    API <--> Eng
+    Eng --> Stream
+    Stream -->|"Raw MKV / HEVC / Multi-Audio / Subs"| Player
+    Stream -.->|"Raw stream"| Ext
+    Player -->|"Watch progress sync"| API
+```
+
 ## Features
 
 - **Server connect**: point to any Reelpeer server (LAN IP, Tailscale IP, or HTTPS URL).
