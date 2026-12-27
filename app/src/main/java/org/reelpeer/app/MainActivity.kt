@@ -75,6 +75,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -279,10 +280,19 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
             return@LaunchedEffect
         }
         try {
-            val bootResult = runCatching { enterSession() }
+            val bootResult = try {
+                enterSession()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
             val left = 450L - (System.currentTimeMillis() - started)
             if (left > 0) delay(left)
             bootResult.getOrThrow()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errMsg = e.message ?: "Could not connect to ${prefsStore.serverUrl}"
             stage = AppStage.CONNECT
@@ -335,6 +345,8 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                 }
                                 prefsStore.serverUrl = clean
                                 enterSession()
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 errMsg = e.message ?: "Can't reach Reelpeer at $clean"
                             }
@@ -368,6 +380,8 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                 activeTab = MainTab.HOME
                                 refreshTick++
                                 stage = AppStage.MAIN
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 errMsg = e.message ?: "Could not sign in"
                             }
@@ -382,6 +396,8 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                 me = api.createFirstProfile(name)
                                 searchState.clear()
                                 stage = AppStage.MAIN
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 errMsg = e.message ?: "Could not create profile"
                             }
@@ -543,6 +559,7 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                     api = api,
                                     isKids = me?.maturity == "kids",
                                     state = searchState,
+                                    searchScope = scope,
                                     onOpenTitle = { t, id, s, e -> titleRoute = TitleRoute(t, id, s, e) },
                                     onPlayStream = { st, ctx ->
                                         PlayerActivity.launchStream(context, st.magnet, null, st.fileIdx, st.file, ctx)
@@ -767,7 +784,10 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                         playbackPrefs = it.prefs
                                         snackbar.showSnackbar("Preferences saved")
                                     }
-                                    .onFailure { snackbar.showSnackbar(it.message ?: "Failed to save preferences") }
+                                    .onFailure {
+                                        if (it is CancellationException) throw it
+                                        snackbar.showSnackbar(it.message ?: "Failed to save preferences")
+                                    }
                             }
                         },
                         onSwitchProfile = {
@@ -806,6 +826,7 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                         snackbar.showSnackbar("Avatar updated")
                                     }
                                     .onFailure {
+                                        if (it is CancellationException) throw it
                                         avatarErr = it.message ?: "Failed to update avatar"
                                     }
                                 avatarBusy = false

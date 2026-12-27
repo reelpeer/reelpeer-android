@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +67,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,11 +92,14 @@ class SearchState {
     var searching by mutableStateOf(false)
     var streamErr by mutableStateOf("")
     var recent by mutableStateOf<List<String>>(emptyList())
+    var activeJob: Job? = null
 
     val isActive: Boolean
         get() = query.isNotBlank() || searchedQ.isNotBlank() || searching
 
     fun clear() {
+        activeJob?.cancel()
+        activeJob = null
         query = ""
         searchedQ = ""
         titles = emptyList()
@@ -335,6 +342,7 @@ fun BrowseScreen(
     var hasMore by remember(type) { mutableStateOf(initialCached.isEmpty() || initialCached.size >= 20) }
     var skip by remember(type) { mutableStateOf(initialCached.size) }
     var err by remember(type) { mutableStateOf("") }
+    var loadVersion by remember(type) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(type) {
@@ -344,7 +352,8 @@ fun BrowseScreen(
     }
 
     suspend fun load(reset: Boolean) {
-        if (loading) return
+        if (!reset && loading) return
+        val ver = ++loadVersion
         val nextSkip = if (reset) 0 else skip
         val useGenre = if (cat == "year" && genre.isEmpty()) genreChoices.firstOrNull().orEmpty() else genre
         if (reset) {
@@ -357,13 +366,16 @@ fun BrowseScreen(
                 skip = cached.size
                 hasMore = cached.size >= 20
                 err = ""
+                loading = false
                 return
             }
+            items.clear()
         }
         loading = true
         err = ""
         try {
             val got = api.getCatalog(type, cat, useGenre, nextSkip)
+            if (ver != loadVersion) return
             if (reset) {
                 items.clear()
                 spotlight = got.firstOrNull()
@@ -373,10 +385,13 @@ fun BrowseScreen(
             items.addAll(fresh)
             skip = nextSkip + got.size
             hasMore = got.size >= 20 && fresh.isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            err = e.message ?: "Failed to load catalogue"
+            if (ver == loadVersion) err = e.message ?: "Failed to load catalogue"
+        } finally {
+            if (ver == loadVersion) loading = false
         }
-        loading = false
     }
 
     LaunchedEffect(type, cat, effectiveGenre) {
@@ -436,9 +451,13 @@ fun BrowseScreen(
         }
         Spacer(Modifier.height(8.dp))
 
-        if (err.isNotBlank() && items.isEmpty()) {
+        if (err.isNotBlank() && items.isEmpty() && !loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(err, color = RpColors.Bad)
+            }
+        } else if (loading && items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = RpColors.Accent)
             }
         } else {
             LazyVerticalGrid(
@@ -483,10 +502,10 @@ fun SearchScreen(
     api: ReelpeerApi,
     isKids: Boolean,
     state: SearchState,
+    searchScope: CoroutineScope,
     onOpenTitle: (String, String, Int?, Int?) -> Unit,
     onPlayStream: (StreamItem, PlayContext?) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val inputFocus = remember { FocusRequester() }
     val searchBtnFocus = remember { FocusRequester() }
@@ -512,6 +531,7 @@ fun SearchScreen(
         keyboard?.hide()
         runCatching { searchBtnFocus.requestFocus() }
 
+        state.activeJob?.cancel()
         state.query = q
         state.searchedQ = q
         state.searching = true
@@ -520,13 +540,29 @@ fun SearchScreen(
         state.streams = emptyList()
         val nextRecent = (listOf(q) + state.recent.filterNot { it.equals(q, ignoreCase = true) }).take(8)
         state.recent = nextRecent
-        scope.launch {
+        state.activeJob = searchScope.launch {
             launch { runCatching { api.setRecent(nextRecent) } }
-            val mDef = async { runCatching { api.getCatalog("movie", search = q) }.getOrDefault(emptyList()) }
-            val sDef = async { runCatching { api.getCatalog("series", search = q) }.getOrDefault(emptyList()) }
-            val aDef = async { runCatching { api.getCatalog("anime", search = q) }.getOrDefault(emptyList()) }
+            val mDef = async {
+                try { api.getCatalog("movie", search = q) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
+            val sDef = async {
+                try { api.getCatalog("series", search = q) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
+            val aDef = async {
+                try { api.getCatalog("anime", search = q) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
             val stDef = if (!isKids) {
-                async { runCatching { api.searchStreams(q) } }
+                async<Result<List<StreamItem>>> {
+                    try { Result.success(api.searchStreams(q)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { Result.failure(e) }
+                }
             } else null
 
             val merged = mDef.await().take(12) + sDef.await().take(8) + aDef.await().take(8)
@@ -536,7 +572,10 @@ fun SearchScreen(
             if (stDef != null) {
                 stDef.await()
                     .onSuccess { if (state.searchedQ == q) state.streams = it }
-                    .onFailure { if (state.searchedQ == q) state.streamErr = it.message ?: "Stream search failed" }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        if (state.searchedQ == q) state.streamErr = it.message ?: "Stream search failed"
+                    }
             }
             if (state.searchedQ == q) state.searching = false
         }

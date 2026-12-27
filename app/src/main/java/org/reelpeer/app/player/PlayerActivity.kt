@@ -107,6 +107,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -517,6 +518,8 @@ private fun PlayerScreen(
                 val res = api.play(magnet, hint, fIdx, fName, ctx)
                 waitPrebuffer(res.id)
                 startMedia(res.url, res.id, res.file, res.ctx.takeIf { it.id.isNotEmpty() } ?: ctx)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 loading = false
                 errorMsg = e.message ?: "Failed to start stream"
@@ -556,6 +559,8 @@ private fun PlayerScreen(
                 val res = api.play(best.magnet, nxt.hint, best.fileIdx, best.file, c)
                 waitPrebuffer(res.id)
                 startMedia(res.url, res.id, res.file, res.ctx.takeIf { it.id.isNotEmpty() } ?: c)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 loading = false
                 errorMsg = e.message ?: "Could not start next episode"
@@ -1074,6 +1079,8 @@ private fun PlayerScreen(
                                             val sw = api.switchFile(torrentId, idx = f.idx, ctx = currentCtx)
                                             waitPrebuffer(sw.id)
                                             startMedia(sw.url, sw.id, sw.file, sw.ctx.takeIf { it.id.isNotEmpty() } ?: currentCtx)
+                                        } catch (e: CancellationException) {
+                                            throw e
                                         } catch (e: Exception) {
                                             loading = false
                                             errorMsg = e.message ?: "Failed to switch file"
