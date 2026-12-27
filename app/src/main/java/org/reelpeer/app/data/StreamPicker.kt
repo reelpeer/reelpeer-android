@@ -100,8 +100,8 @@ object StreamPicker {
         fun score(r: StreamItem): Double {
             val qn = detectQuality(r)
             val rRank = rank[qn] ?: 1.5
-            var s = log2((r.seeds.coerceAtLeast(0) + 1).toDouble()) * 10.0 - abs(rRank - targetRank) * 14.0
-            if (prefs.preferBrowser && r.mp4) s += 12.0
+            val seedScore = minOf(log2((r.seeds.coerceAtLeast(0) + 1).toDouble()), 7.0) * 6.0
+            var s = seedScore - abs(rRank - targetRank) * 35.0
             if (anime && groups.any { r.title.lowercase().contains(it) }) s += 25.0
             if (r.exact) s += 6.0
             return s

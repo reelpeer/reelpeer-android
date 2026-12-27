@@ -67,6 +67,19 @@ class StreamPickerTest {
     }
 
     @Test
+    fun pickBestPrefersTarget1080pOverHighSeed720pMp4() {
+        val fhdMkv = StreamItem(title = "Movie 2025 1080p WEB-DL", hash = "fhd", seeds = 20, size = "2.5 GB", quality = "1080p", mp4 = false)
+        val hdMp4 = StreamItem(title = "Movie 2025 720p WEB-DL MP4", hash = "hd", seeds = 200, size = "1.1 GB", quality = "720p", mp4 = true)
+        val picked = StreamPicker.pickBest(listOf(hdMp4, fhdMkv), kind = "movie", anime = false, prefs = PlaybackPrefs(quality = "1080p", preferBrowser = true))
+        assertEquals("fhd", picked?.hash)
+
+        // Still falls back to healthy 720p when 1080p has 0 seeds
+        val deadFhd = fhdMkv.copy(seeds = 0)
+        val fallback = StreamPicker.pickBest(listOf(hdMp4, deadFhd), kind = "movie", anime = false, prefs = PlaybackPrefs(quality = "1080p", minSeeds = 1))
+        assertEquals("hd", fallback?.hash)
+    }
+
+    @Test
     fun animeBaseStripsSeasonSuffix() {
         assertEquals("Frieren", StreamPicker.animeBase("Frieren 2nd Season: Beyond"))
         assertEquals("Demo Show", StreamPicker.animeBase("Demo Show S2"))
