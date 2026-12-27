@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -74,18 +76,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +117,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,6 +128,7 @@ import org.reelpeer.app.data.NextEpisodeHint
 import org.reelpeer.app.data.PlayContext
 import org.reelpeer.app.data.PlaybackPrefs
 import org.reelpeer.app.data.StreamPicker
+import org.reelpeer.app.data.TitleMeta
 import org.reelpeer.app.data.TorrentFileItem
 import org.reelpeer.app.ui.ReelpeerTheme
 import org.reelpeer.app.ui.RpColors
@@ -367,6 +374,19 @@ private fun PlayerScreen(
     var streamUrl by remember { mutableStateOf(initialStreamUrl) }
     var titleText by remember { mutableStateOf(initialCtx?.label?.ifBlank { initialCtx.name } ?: initialFileName) }
     var currentCtx by remember { mutableStateOf(initialCtx) }
+    var loadingMeta by remember(currentCtx?.type, currentCtx?.id) {
+        mutableStateOf(
+            currentCtx?.takeIf { it.type.isNotBlank() && it.id.isNotBlank() }
+                ?.let { api.peekMeta(it.type, it.id) },
+        )
+    }
+
+    LaunchedEffect(currentCtx?.type, currentCtx?.id) {
+        val c = currentCtx ?: return@LaunchedEffect
+        if (c.type.isBlank() || c.id.isBlank()) return@LaunchedEffect
+        if (loadingMeta != null && loadingMeta?.id == c.id) return@LaunchedEffect
+        runCatching { api.getMeta(c.type, c.id) }.onSuccess { loadingMeta = it }
+    }
 
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(false) }
@@ -803,35 +823,224 @@ private fun PlayerScreen(
             )
         }
 
-        // Pre-buffering screen
+        // Pre-buffering screen (rich cinema backdrop + title info/summary + progress bar)
         if (loading) {
+            val c = currentCtx
+            val m = loadingMeta
+            val backdropUrl = m?.background.orEmpty()
+                .ifBlank { c?.background.orEmpty() }
+                .ifBlank { m?.poster.orEmpty() }
+                .ifBlank { c?.poster.orEmpty() }
+            val posterUrl = m?.poster.orEmpty().ifBlank { c?.poster.orEmpty() }
+            val displayTitle = m?.name.orEmpty().ifBlank { c?.name.orEmpty() }.ifBlank { titleText }
+            val epLabel = c?.label?.takeIf { it.isNotBlank() && it != displayTitle && it != m?.year }.orEmpty()
+            val epOverview = remember(m, c?.season, c?.episode, c?.ep) {
+                if (m == null || c == null) ""
+                else when (c.type) {
+                    "series" -> m.seasons.find { it.season == c.season }
+                        ?.episodes?.find { it.e == c.episode }?.overview.orEmpty()
+                    "anime" -> m.seasons.firstOrNull()
+                        ?.episodes?.find { it.e == c.ep }?.overview.orEmpty()
+                    else -> ""
+                }
+            }
+            val summaryText = epOverview.ifBlank { m?.description.orEmpty() }
+
             Box(
-                Modifier.fillMaxSize().background(Color(0xDD0B0F14)),
+                Modifier.fillMaxSize().background(RpColors.Bg),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    modifier = Modifier.padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(color = RpColors.Accent)
-                    Text(titleText, color = RpColors.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                    Text(
-                        if (prebufPct > 0) "$stageText $prebufPct%" else stageText,
-                        color = RpColors.Mute,
-                        fontSize = 14.sp,
+                if (backdropUrl.startsWith("https://")) {
+                    AsyncImage(
+                        model = backdropUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().alpha(0.36f),
                     )
-                    if (prebufPct > 0) {
-                        LinearProgressIndicator(
-                            progress = { prebufPct / 100f },
-                            color = RpColors.Accent,
-                            trackColor = RpColors.Line,
-                            modifier = Modifier.width(240.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to RpColors.Bg.copy(alpha = 0.94f),
+                                    0.55f to RpColors.Bg.copy(alpha = 0.78f),
+                                    1.0f to RpColors.Bg.copy(alpha = 0.55f),
+                                ),
+                            ),
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to RpColors.Bg.copy(alpha = 0.55f),
+                                    0.5f to Color.Transparent,
+                                    1.0f to RpColors.Bg.copy(alpha = 0.96f),
+                                ),
+                            ),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 820.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 32.dp, vertical = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (posterUrl.startsWith("https://")) {
+                        Box(
+                            modifier = Modifier
+                                .width(132.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(RpColors.Card2)
+                                .border(1.dp, RpColors.Line, RoundedCornerShape(14.dp)),
+                        ) {
+                            AsyncImage(
+                                model = posterUrl,
+                                contentDescription = displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { skipPrebuf = true }, modifier = Modifier.focusRequester(skipBtnFocus)) { Text("Skip waiting") }
-                        OutlinedButton(onClick = onExit) { Text("Cancel") }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = displayTitle,
+                            color = RpColors.Ink,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        if (epLabel.isNotBlank()) {
+                            Text(
+                                text = epLabel,
+                                color = RpColors.Accent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (m != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (m.rating.isNotBlank()) {
+                                    Text("★ ${m.rating}", color = RpColors.Mid, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (m.cert.isNotBlank()) {
+                                    Text(
+                                        m.cert,
+                                        color = RpColors.Ink,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .border(1.dp, RpColors.Line, RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                                listOf(m.year, m.runtime).filter { it.isNotBlank() }.forEach { f ->
+                                    Text(f, color = RpColors.Mute, fontSize = 12.sp)
+                                }
+                                if (m.genres.isNotEmpty()) {
+                                    Text(
+                                        m.genres.take(3).joinToString(" · "),
+                                        color = RpColors.Mute,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (summaryText.isNotBlank()) {
+                            Text(
+                                text = summaryText,
+                                color = Color(0xFFD2DCE8),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stageText,
+                                color = RpColors.Mute,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (prebufPct > 0) {
+                                Text(
+                                    text = "$prebufPct%",
+                                    color = RpColors.Accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+
+                        if (prebufPct > 0) {
+                            LinearProgressIndicator(
+                                progress = { (prebufPct / 100f).coerceIn(0.02f, 1f) },
+                                color = RpColors.Accent,
+                                trackColor = RpColors.Line,
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(99.dp)),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = RpColors.Accent,
+                                trackColor = RpColors.Line,
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { skipPrebuf = true },
+                                modifier = Modifier
+                                    .focusRequester(skipBtnFocus)
+                                    .tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) {
+                                Text("Skip waiting")
+                            }
+                            OutlinedButton(
+                                onClick = onExit,
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
                     }
                 }
             }
