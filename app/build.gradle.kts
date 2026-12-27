@@ -13,16 +13,34 @@ android {
         applicationId = "org.reelpeer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("REELPEER_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("REELPEER_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("REELPEER_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("REELPEER_KEY_PASS") ?: ""
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            val hasReleaseKey = !System.getenv("REELPEER_KEYSTORE_PATH").isNullOrBlank() &&
+                file(System.getenv("REELPEER_KEYSTORE_PATH")).exists()
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
