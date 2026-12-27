@@ -31,7 +31,8 @@ own Reelpeer server URL at launch.
 | `app/src/main/java/org/reelpeer/app/ui/ProfilesScreen.kt` | "Who's watching?" + 3×4 numeric PIN keypad |
 | `app/src/main/java/org/reelpeer/app/ui/HomeBrowseSearch.kt` | Home, Movies, TV, Anime, and Search screens with Netflix-style Spotlight preview |
 | `app/src/main/java/org/reelpeer/app/ui/TitleScreen.kt` | Title details, seasons/episodes, unified `AutoPlayBar`, and release list |
-| `app/src/main/java/org/reelpeer/app/player/PlayerActivity.kt` | Media3 ExoPlayer (`OkHttpDataSource`, FFmpeg audio fallback, D-pad scrubbable `TvSeekBar`, native Audio/Subtitle track picker, nested season-pack picker, Next Episode 10s countdown, progress sync, PiP, external player fallback) |
+| `app/src/main/java/org/reelpeer/app/tv/TvWatchNext.kt` | Android TV home-screen Play Next (`WatchNextPrograms`) sync & `reelpeer://title/...` deep links |
+| `app/src/main/java/org/reelpeer/app/player/PlayerActivity.kt` | Media3 ExoPlayer (`OkHttpDataSource` wrapped in `DefaultDataSource`, FFmpeg audio fallback, D-pad scrubbable `TvSeekBar`, native Audio/Subtitle track picker + external `.srt`/`.vtt` file picker, nested season-pack picker, Next Episode 10s countdown, progress sync, PiP, external player fallback) |
 | `app/src/main/java/org/reelpeer/app/MainActivity.kt` | Adaptive Phone bottom bar / TV auto-filled scrollable left rail (`BoxWithConstraints`, 180ms hover/focus tab preview) |
 | `app/src/test/java/org/reelpeer/app/StreamPickerTest.kt` | JUnit unit tests for stream scoring |
 | `app/proguard-rules.pro` | R8 rules (keeps `androidx.media3.decoder.ffmpeg.**` loaded via reflection) |

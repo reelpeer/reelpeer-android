@@ -11,6 +11,7 @@ import org.reelpeer.app.data.PlaybackPrefs
 import org.reelpeer.app.data.Profile
 import org.reelpeer.app.data.StreamItem
 import org.reelpeer.app.data.StreamPicker
+import org.reelpeer.app.tv.TvWatchNext
 import org.reelpeer.app.ui.AVATAR_MAP
 import org.reelpeer.app.ui.AVATAR_PRESETS
 
@@ -82,5 +83,32 @@ class StreamPickerTest {
         assertEquals(17, AVATAR_MAP.size)
         assertNotNull(AVATAR_MAP["fox"])
         assertNotNull(AVATAR_MAP[""])
+    }
+
+    @Test
+    fun tvWatchNextDeepLinkRoundTrip() {
+        val movieUrl = TvWatchNext.buildDeepLink("movie", "tt0133093")
+        assertEquals("reelpeer://title/movie/tt0133093", movieUrl)
+        val parsedMovie = TvWatchNext.parseDeepLink(movieUrl)
+        assertNotNull(parsedMovie)
+        assertEquals("movie", parsedMovie!!.type)
+        assertEquals("tt0133093", parsedMovie.id)
+        assertNull(parsedMovie.season)
+
+        val epUrl = TvWatchNext.buildDeepLink("series", "tt0903747", 2, 5)
+        val parsedEp = TvWatchNext.parseDeepLink(epUrl)
+        assertNotNull(parsedEp)
+        assertEquals(2, parsedEp!!.season)
+        assertEquals(5, parsedEp.episode)
+
+        val animeUrl = TvWatchNext.buildDeepLink("anime", "kitsu:42", 7, null)
+        val parsedAnime = TvWatchNext.parseDeepLink(animeUrl)
+        assertNotNull(parsedAnime)
+        assertEquals("anime", parsedAnime!!.type)
+        assertEquals("kitsu:42", parsedAnime.id)
+        assertEquals(7, parsedAnime.season)
+
+        assertNull(TvWatchNext.parseDeepLink("https://example.com/title/movie/tt1"))
+        assertNull(TvWatchNext.parseDeepLink("reelpeer://title/bogus/tt1"))
     }
 }

@@ -7,12 +7,15 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -95,12 +98,14 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -379,6 +384,7 @@ private fun PlayerScreen(
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var subTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var trackDialogKind by remember { mutableStateOf<String?>(null) }
+    var extSubName by remember { mutableStateOf("") }
 
     var packFiles by remember { mutableStateOf<List<TorrentFileItem>>(emptyList()) }
     var activePackIdx by remember { mutableStateOf<Int?>(null) }
@@ -392,7 +398,8 @@ private fun PlayerScreen(
     var lastProgressReport by remember { mutableLongStateOf(0L) }
 
     val exoPlayer = remember {
-        val dsFactory = OkHttpDataSource.Factory(api.streamClient)
+        val httpFactory = OkHttpDataSource.Factory(api.streamClient)
+        val dsFactory = DefaultDataSource.Factory(context, httpFactory)
         val renderers = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
@@ -406,6 +413,55 @@ private fun PlayerScreen(
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .setTrackSelector(trackSelector)
             .build()
+    }
+
+    fun applyExternalSubtitle(uri: Uri?) {
+        if (streamUrl.isBlank()) return
+        val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+        if (uri == null) {
+            extSubName = ""
+            exoPlayer.setMediaItem(MediaItem.fromUri(streamUrl), curPos)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = wasPlaying
+            return
+        }
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "External subtitle"
+        val mime = if (displayName.lowercase(Locale.US).endsWith(".vtt")) {
+            MimeTypes.TEXT_VTT
+        } else {
+            MimeTypes.APPLICATION_SUBRIP
+        }
+        extSubName = displayName
+        val subCfg = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mime)
+            .setLanguage("und")
+            .setLabel(displayName)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        val item = MediaItem.Builder()
+            .setUri(streamUrl)
+            .setSubtitleConfigurations(listOf(subCfg))
+            .build()
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        exoPlayer.setMediaItem(item, curPos)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
+        Toast.makeText(context, "Loaded subtitle: $displayName", Toast.LENGTH_SHORT).show()
+    }
+
+    val subFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            applyExternalSubtitle(uri)
+            trackDialogKind = null
+        }
     }
 
     fun reportProgress(forceEnd: Boolean = false) {
@@ -462,6 +518,7 @@ private fun PlayerScreen(
         titleText = ctx?.label?.ifBlank { ctx.name } ?: file.ifBlank { "Playing" }
         loading = false
         errorMsg = ""
+        extSubName = ""
         nextCountdown = -1
         nextEp = null
 
@@ -1018,6 +1075,39 @@ private fun PlayerScreen(
                         }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (tk == "subs") {
+                                item {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    subFilePicker.launch(arrayOf("application/x-subrip", "text/vtt", "text/plain", "*/*"))
+                                                }.onFailure {
+                                                    Toast.makeText(context, "No file picker available on this device", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f).tvFocusRing(RoundedCornerShape(20.dp)),
+                                        ) {
+                                            Text(
+                                                if (extSubName.isBlank()) "Load .srt / .vtt file" else "Change subtitle file",
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                        if (extSubName.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    applyExternalSubtitle(null)
+                                                    trackDialogKind = null
+                                                },
+                                                modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                                            ) {
+                                                Text("Remove", fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
                                 val noneSelected = list.none { it.selected }
                                 item {
                                     TrackChoiceRow("Off", noneSelected) {

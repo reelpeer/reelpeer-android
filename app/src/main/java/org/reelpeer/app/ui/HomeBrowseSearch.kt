@@ -1,5 +1,10 @@
 package org.reelpeer.app.ui
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +68,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,6 +87,7 @@ import org.reelpeer.app.data.ReelpeerApi
 import org.reelpeer.app.data.StreamItem
 import org.reelpeer.app.data.TitleMeta
 import org.reelpeer.app.data.WatchlistItem
+import org.reelpeer.app.tv.TvWatchNext
 import java.util.Calendar
 
 private data class HomeRowDef(val title: String, val type: String, val cat: String, val genre: String = "")
@@ -182,6 +190,12 @@ fun HomeScreen(
     }
 
     val screenH = LocalConfiguration.current.screenHeightDp
+    val context = LocalContext.current
+
+    // Sync Continue Watching / Up Next into Android TV's home-screen Play Next row
+    LaunchedEffect(upNext) {
+        TvWatchNext.sync(context, upNext)
+    }
     val spotlightH = if (screenH < 460) 96.dp else 124.dp
     val cardW = if (showSpotlight) 108.dp else 122.dp
 
@@ -503,12 +517,19 @@ fun SearchScreen(
     isKids: Boolean,
     state: SearchState,
     searchScope: CoroutineScope,
+    initialQuery: String? = null,
+    onConsumedInitialQuery: () -> Unit = {},
     onOpenTitle: (String, String, Int?, Int?) -> Unit,
     onPlayStream: (StreamItem, PlayContext?) -> Unit,
 ) {
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val inputFocus = remember { FocusRequester() }
     val searchBtnFocus = remember { FocusRequester() }
+    val voiceAvailable = remember(context) {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        context.packageManager.resolveActivity(intent, 0) != null
+    }
 
     LaunchedEffect(Unit) {
         api.peekRecent()?.let { if (state.recent.isEmpty()) state.recent = it }
@@ -581,6 +602,21 @@ fun SearchScreen(
         }
     }
 
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotEmpty()) run(spoken)
+        }
+    }
+
+    LaunchedEffect(initialQuery) {
+        val q = initialQuery?.trim().orEmpty()
+        if (q.isNotEmpty()) {
+            onConsumedInitialQuery()
+            run(q)
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -638,6 +674,23 @@ fun SearchScreen(
                 Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Search", fontWeight = FontWeight.SemiBold)
+            }
+            if (voiceAvailable) {
+                IconButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie, show, or anime title")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                    },
+                    modifier = Modifier
+                        .size(50.dp)
+                        .background(RpColors.Card, CircleShape)
+                        .tvFocusRing(CircleShape),
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = "Voice search", tint = RpColors.Accent)
+                }
             }
         }
 

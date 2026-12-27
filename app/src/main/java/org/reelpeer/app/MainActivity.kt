@@ -1,5 +1,7 @@
 package org.reelpeer.app
 
+import android.app.SearchManager
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -86,6 +88,8 @@ import org.reelpeer.app.data.PlaybackPrefs
 import org.reelpeer.app.data.Profile
 import org.reelpeer.app.data.ServerConfig
 import org.reelpeer.app.player.PlayerActivity
+import org.reelpeer.app.tv.TitleDeepLink
+import org.reelpeer.app.tv.TvWatchNext
 import org.reelpeer.app.ui.AvatarPickerDialog
 import org.reelpeer.app.ui.BrowseScreen
 import org.reelpeer.app.ui.ConnectScreen
@@ -119,13 +123,42 @@ private data class TitleRoute(
 private enum class AppStage { BOOT, CONNECT, PROFILES, MAIN }
 
 class MainActivity : ComponentActivity() {
+    private var pendingDeepLink by mutableStateOf<TitleDeepLink?>(null)
+    private var pendingSearchQuery by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         val app = application as ReelpeerApp
         setContent {
             ReelpeerTheme {
-                ReelpeerRoot(app)
+                ReelpeerRoot(
+                    app = app,
+                    pendingDeepLink = pendingDeepLink,
+                    onConsumeDeepLink = { pendingDeepLink = null },
+                    pendingSearchQuery = pendingSearchQuery,
+                    onConsumeSearchQuery = { pendingSearchQuery = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val deep = TvWatchNext.parseDeepLink(intent.dataString)
+        if (deep != null) {
+            pendingDeepLink = deep
+            return
+        }
+        if (intent.action == Intent.ACTION_SEARCH) {
+            val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+            if (q.isNotEmpty()) pendingSearchQuery = q
         }
     }
 }
@@ -198,7 +231,13 @@ private fun SplashScreen(serverName: String) {
 }
 
 @Composable
-private fun ReelpeerRoot(app: ReelpeerApp) {
+private fun ReelpeerRoot(
+    app: ReelpeerApp,
+    pendingDeepLink: TitleDeepLink? = null,
+    onConsumeDeepLink: () -> Unit = {},
+    pendingSearchQuery: String? = null,
+    onConsumeSearchQuery: () -> Unit = {},
+) {
     val api = app.api
     val prefsStore = app.prefs
     val context = LocalContext.current
@@ -232,6 +271,25 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
     var avatarBusy by remember { mutableStateOf(false) }
     var avatarErr by remember { mutableStateOf("") }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var voiceSearchQuery by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(stage, pendingDeepLink) {
+        val dl = pendingDeepLink ?: return@LaunchedEffect
+        if (stage == AppStage.MAIN) {
+            titleRoute = TitleRoute(dl.type, dl.id, dl.season, dl.episode)
+            onConsumeDeepLink()
+        }
+    }
+
+    LaunchedEffect(stage, pendingSearchQuery) {
+        val q = pendingSearchQuery ?: return@LaunchedEffect
+        if (stage == AppStage.MAIN) {
+            titleRoute = null
+            activeTab = MainTab.SEARCH
+            voiceSearchQuery = q
+            onConsumeSearchQuery()
+        }
+    }
 
     LaunchedEffect(previewTab, titleRoute, activeTab) {
         val target = previewTab ?: return@LaunchedEffect
@@ -560,6 +618,8 @@ private fun ReelpeerRoot(app: ReelpeerApp) {
                                     isKids = me?.maturity == "kids",
                                     state = searchState,
                                     searchScope = scope,
+                                    initialQuery = voiceSearchQuery,
+                                    onConsumedInitialQuery = { voiceSearchQuery = null },
                                     onOpenTitle = { t, id, s, e -> titleRoute = TitleRoute(t, id, s, e) },
                                     onPlayStream = { st, ctx ->
                                         PlayerActivity.launchStream(context, st.magnet, null, st.fileIdx, st.file, ctx)

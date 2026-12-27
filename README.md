@@ -8,6 +8,16 @@ Because Android plays MKV, H.264, HEVC, multi-channel audio, and embedded subtit
 
 **Reelpeer Android includes no hardcoded servers or torrent sources.** On first launch, enter the URL of your own self-hosted Reelpeer server.
 
+## Screenshots
+
+| Android TV / Landscape (Left Rail & Spotlight) |
+|---|
+| ![Android TV Home](docs/screenshots/tv-home.png) |
+
+| Phone Home | Profiles, Avatars & PIN |
+|---|---|
+| ![Phone Home](docs/screenshots/phone-home.png) | ![Profiles & Avatars](docs/screenshots/phone-profiles.png) |
+
 ```mermaid
 flowchart TB
     subgraph Device["Android Phone, Tablet & Android TV"]
@@ -43,12 +53,12 @@ flowchart TB
 - **Server connect**: point to any Reelpeer server (LAN IP, Tailscale IP, or HTTPS URL) with saved server history.
 - **Profiles, avatars & household**: branded splash screen, "Who's watching?" switcher, all 17 built-in character/gradient avatars editable in Settings, 3×4 D-pad numeric PIN keypad, per-profile playback preferences, and Kids/Teen maturity support.
 - **Phone, Tablet & Android TV**: adaptive Material 3 dark UI with a bottom bar on phones, an auto-filled scrollable left rail with hover/focus preview on tablets and TVs, Netflix-style Spotlight banners, D-pad focus rings, and an Android TV Leanback launcher banner.
-- **Instant cached browsing**: 5-minute in-memory catalog & metadata caching with zero-flash tab switching, preserved scroll positions, and persistent search results when returning from title pages.
+- **Instant cached browsing & Voice Search**: 5-minute in-memory catalog & metadata caching with zero-flash tab switching, preserved scroll positions, persistent search results when returning from title pages, native Voice Search microphone button, and Android TV **Play Next** home-screen channel sync with deep links.
 - **Native Media3 player**:
   - Hardware H.264/HEVC decoding with on-device FFmpeg audio fallback (AC3, EAC3, DTS, TrueHD)
   - Pre-buffering progress screen with Skip waiting
   - D-pad scrubbable seekbar, auto-resume, and cross-device watch progress sync
-  - Instant on-device Audio & Subtitle track switching
+  - Instant on-device Audio & Subtitle track switching + external `.srt` / `.vtt` subtitle file picker
   - Nested season-pack file picker overlay (doesn't interrupt playback if dismissed)
   - Next Episode button + 10-second auto-advance countdown (with instant season-pack reuse)
   - Picture-in-Picture (PiP) & Open in External Player (VLC / MX) fallback
@@ -61,7 +71,7 @@ Download the latest APK from [GitHub Releases](https://github.com/reelpeer/reelp
 - **Android TV (via ADB):**
   ```bash
   adb connect <tv-ip>:5555
-  adb install -r reelpeer-android-v1.0.0.apk
+  adb install -r reelpeer-android-v1.1.0.apk
   ```
 
 ## Build from Source
