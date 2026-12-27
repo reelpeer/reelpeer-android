@@ -25,7 +25,8 @@ own Reelpeer server URL at launch.
 | `app/src/main/java/org/reelpeer/app/data/ReelpeerApi.kt` | OkHttp client + persistent `rp_user` cookie jar |
 | `app/src/main/java/org/reelpeer/app/data/StreamPicker.kt` | Auto-play release scoring (mirrors server preferences) |
 | `app/src/main/java/org/reelpeer/app/ui/Theme.kt` | Dark Material 3 theme + `tvFocusRing` (clipped before `.clickable`, uses `hasFocus` with no duplicate `.focusable()`) |
-| `app/src/main/java/org/reelpeer/app/ui/Components.kt` | Fixed-height `PosterCard` (`minLines = 2, maxLines = 2`), `SpotlightBanner`, `CompactPill`, `AutoPlayBar`, PIN keypad, Now Streaming & Prefs dialogs |
+| `app/src/main/java/org/reelpeer/app/ui/Avatars.kt` | 17 preset vector/gradient profile avatars (`ProfileAvatar`) and D-pad-friendly `AvatarPickerDialog` |
+| `app/src/main/java/org/reelpeer/app/ui/Components.kt` | Fixed-height `PosterCard` (`minLines = 2, maxLines = 2`), `ContinueWatchingCard`, `SpotlightBanner`, `CompactPill`, `AutoPlayBar`, PIN keypad, Now Streaming & Prefs dialogs |
 | `app/src/main/java/org/reelpeer/app/ui/ConnectScreen.kt` | Server URL entry (prefills `10.0.2.2` on emulators only; blank on real phones/TVs) |
 | `app/src/main/java/org/reelpeer/app/ui/ProfilesScreen.kt` | "Who's watching?" + 3×4 numeric PIN keypad |
 | `app/src/main/java/org/reelpeer/app/ui/HomeBrowseSearch.kt` | Home, Movies, TV, Anime, and Search screens with Netflix-style Spotlight preview |

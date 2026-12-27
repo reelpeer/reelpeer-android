@@ -136,18 +136,20 @@ fun PosterCard(
                 }
             }
             if (item.rating.isNotBlank()) {
-                Text(
-                    text = "★ ${item.rating}",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xB8000000))
+                        .background(Color(0xC2090D12))
+                        .border(0.5.dp, Color(0x28FFFFFF), RoundedCornerShape(6.dp))
                         .padding(horizontal = 5.dp, vertical = 2.dp),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text("★", color = RpColors.Mid, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(item.rating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Spacer(Modifier.height(5.dp))
@@ -225,6 +227,33 @@ fun ContinueWatchingCard(
                     contentDescription = c.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1.0f to Color(0x99000000),
+                        ),
+                    ),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xA60B0F14))
+                    .border(1.dp, Color(0x40FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                 )
             }
             if (item.upNext) {
@@ -732,7 +761,10 @@ fun PrefsDialog(
     serverUrl: String,
     engineLabel: String,
     profileName: String,
+    profileAvatar: String = "",
+    canChangeAvatar: Boolean = false,
     initial: PlaybackPrefs,
+    onChangeAvatar: () -> Unit = {},
     onSave: (PlaybackPrefs) -> Unit,
     onSwitchProfile: () -> Unit,
     onChangeServer: () -> Unit,
@@ -763,8 +795,27 @@ fun PrefsDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Settings · $profileName", color = RpColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onDismiss) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            ProfileAvatar(
+                                name = profileName,
+                                avatar = profileAvatar,
+                                size = 34.dp,
+                                cornerRadius = 11.dp,
+                            )
+                            Text(
+                                "Settings · $profileName",
+                                color = RpColors.Ink,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp))) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = RpColors.Mute)
                         }
                     }
@@ -775,12 +826,28 @@ fun PrefsDialog(
                     )
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onSwitchProfile, modifier = Modifier.weight(1f)) {
-                            Text("Switch profile", fontSize = 12.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canChangeAvatar) {
+                            OutlinedButton(
+                                onClick = onChangeAvatar,
+                                modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) {
+                                Text("Change avatar", fontSize = 12.sp)
+                            }
                         }
-                        OutlinedButton(onClick = onChangeServer, modifier = Modifier.weight(1f)) {
-                            Text("Change server", fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onSwitchProfile,
+                                modifier = Modifier.weight(1f).tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) {
+                                Text("Switch profile", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onChangeServer,
+                                modifier = Modifier.weight(1f).tvFocusRing(RoundedCornerShape(20.dp)),
+                            ) {
+                                Text("Change server", fontSize = 12.sp)
+                            }
                         }
                     }
                 }

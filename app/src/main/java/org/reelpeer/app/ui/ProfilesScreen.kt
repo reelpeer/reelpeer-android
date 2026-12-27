@@ -140,24 +140,14 @@ fun ProfilesScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Box(modifier = Modifier.size(76.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(avatarColor(u.name))
-                                            .then(
-                                                if (isCur) Modifier.border(3.dp, RpColors.Accent, RoundedCornerShape(20.dp))
-                                                else Modifier
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = u.name.trim().take(1).uppercase().ifEmpty { "?" },
-                                            color = Color.White,
-                                            fontSize = 32.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
+                                    ProfileAvatar(
+                                        name = u.name,
+                                        avatar = u.avatar,
+                                        size = 76.dp,
+                                        cornerRadius = 20.dp,
+                                        borderColor = if (isCur) RpColors.Accent else null,
+                                        borderWidth = if (isCur) 3.dp else 0.dp,
+                                    )
                                     if (u.hasPin) {
                                         Box(
                                             modifier = Modifier

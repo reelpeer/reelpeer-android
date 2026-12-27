@@ -16,12 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,7 +53,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -67,12 +80,35 @@ import java.util.Calendar
 
 private data class HomeRowDef(val title: String, val type: String, val cat: String, val genre: String = "")
 
+class SearchState {
+    var query by mutableStateOf("")
+    var searchedQ by mutableStateOf("")
+    var titles by mutableStateOf<List<CatalogItem>>(emptyList())
+    var streams by mutableStateOf<List<StreamItem>>(emptyList())
+    var searching by mutableStateOf(false)
+    var streamErr by mutableStateOf("")
+    var recent by mutableStateOf<List<String>>(emptyList())
+
+    val isActive: Boolean
+        get() = query.isNotBlank() || searchedQ.isNotBlank() || searching
+
+    fun clear() {
+        query = ""
+        searchedQ = ""
+        titles = emptyList()
+        streams = emptyList()
+        searching = false
+        streamErr = ""
+    }
+}
+
 @Composable
 fun HomeScreen(
     api: ReelpeerApi,
     profileId: String,
     refreshTick: Int,
     showSpotlight: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
     onOpenTitle: (String, String, Int?, Int?) -> Unit,
     onSeeAll: (String, String) -> Unit,
 ) {
@@ -88,20 +124,35 @@ fun HomeScreen(
         )
     }
 
-    var upNext by remember { mutableStateOf<List<ProgressItem>>(emptyList()) }
-    var watchlist by remember { mutableStateOf<List<WatchlistItem>>(emptyList()) }
-    val rows = remember { mutableStateMapOf<String, List<CatalogItem>>() }
-    var loadingMine by remember { mutableStateOf(true) }
-    var spotlight by remember { mutableStateOf<CatalogItem?>(null) }
-    val metaCache = remember { mutableStateMapOf<String, TitleMeta>() }
+    var upNext by remember(profileId) { mutableStateOf(api.peekUpNext().orEmpty()) }
+    var watchlist by remember(profileId) { mutableStateOf(api.peekWatchlist().orEmpty()) }
+    val rows = remember(profileId) {
+        mutableStateMapOf<String, List<CatalogItem>>().apply {
+            rowDefs.forEach { def ->
+                api.peekCatalog(def.type, def.cat, def.genre)?.let { put(def.title, it.take(20)) }
+            }
+        }
+    }
+    var loadingMine by remember(profileId) { mutableStateOf(api.peekUpNext() == null) }
+    var spotlight by remember(profileId) {
+        mutableStateOf(
+            rowDefs.firstNotNullOfOrNull { def -> rows[def.title]?.firstOrNull() }
+        )
+    }
+    val metaCache = remember(profileId) { mutableStateMapOf<String, TitleMeta>() }
 
     LaunchedEffect(profileId, refreshTick) {
-        loadingMine = true
-        launch { upNext = runCatching { api.getUpNext() }.getOrDefault(emptyList()); loadingMine = false }
-        launch { watchlist = runCatching { api.getWatchlist() }.getOrDefault(emptyList()) }
+        if (upNext.isEmpty()) loadingMine = true
+        launch {
+            runCatching { api.getUpNext() }.onSuccess { upNext = it }
+            loadingMine = false
+        }
+        launch {
+            runCatching { api.getWatchlist() }.onSuccess { watchlist = it }
+        }
         rowDefs.forEach { def ->
             launch {
-                val got = runCatching { api.getCatalog(def.type, def.cat, def.genre) }.getOrDefault(emptyList())
+                val got = runCatching { api.getCatalog(def.type, def.cat, def.genre) }.getOrNull() ?: return@launch
                 val slice = got.take(20)
                 rows[def.title] = slice
                 if (spotlight == null && slice.isNotEmpty()) spotlight = slice.first()
@@ -115,6 +166,10 @@ fun HomeScreen(
         if (!showSpotlight) return@LaunchedEffect
         val key = "${it.type}:${it.id}"
         if (it.blurb.isNotBlank() || key in metaCache) return@LaunchedEffect
+        api.peekMeta(it.type, it.id)?.let { cached ->
+            metaCache[key] = cached
+            return@LaunchedEffect
+        }
         delay(320)
         runCatching { api.getMeta(it.type, it.id) }.onSuccess { metaCache[key] = it }
     }
@@ -126,7 +181,7 @@ fun HomeScreen(
     Column(Modifier.fillMaxSize()) {
         if (showSpotlight) {
             val sp = spotlight
-            val m = sp?.let { metaCache["${it.type}:${it.id}"] }
+            val m = sp?.let { metaCache["${it.type}:${it.id}"] ?: api.peekMeta(it.type, it.id) }
             SpotlightBanner(
                 item = sp,
                 extraSummary = m?.description.orEmpty(),
@@ -138,6 +193,7 @@ fun HomeScreen(
             )
         }
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -233,7 +289,11 @@ internal fun SectionHeader(title: String, count: String = "", actionLabel: Strin
     ) {
         Text(title, color = RpColors.Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         if (actionLabel.isNotBlank() && onAction != null) {
-            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp)),
+            ) {
                 Text(actionLabel, color = RpColors.Accent, fontSize = 13.sp)
             }
         } else if (count.isNotBlank()) {
@@ -248,6 +308,7 @@ fun BrowseScreen(
     type: String,
     initialCat: String = "",
     showSpotlight: Boolean = false,
+    gridState: LazyGridState = rememberLazyGridState(),
     onOpenTitle: (String, String, Int?, Int?) -> Unit,
 ) {
     val cats = remember(type) {
@@ -261,27 +322,46 @@ fun BrowseScreen(
         mutableStateOf(if (cats.any { it.first == initialCat }) initialCat else cats.first().first)
     }
     var genre by remember(type, cat) { mutableStateOf("") }
-    var options by remember { mutableStateOf<Map<String, Map<String, List<String>>>>(emptyMap()) }
-    val items = remember { mutableStateListOf<CatalogItem>() }
-    var spotlight by remember(type) { mutableStateOf<CatalogItem?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var hasMore by remember { mutableStateOf(true) }
-    var skip by remember { mutableStateOf(0) }
-    var err by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf(api.peekOptions().orEmpty()) }
+    val genreChoices = options[type]?.get(cat).orEmpty()
+    val effectiveGenre = if (cat == "year" && genre.isEmpty()) genreChoices.firstOrNull().orEmpty() else genre
+
+    val initialCached = remember(type, cat, effectiveGenre) {
+        api.peekCatalog(type, cat, effectiveGenre, 0).orEmpty()
+    }
+    val items = remember(type) { mutableStateListOf<CatalogItem>().apply { addAll(initialCached) } }
+    var spotlight by remember(type) { mutableStateOf(initialCached.firstOrNull()) }
+    var loading by remember(type) { mutableStateOf(false) }
+    var hasMore by remember(type) { mutableStateOf(initialCached.isEmpty() || initialCached.size >= 20) }
+    var skip by remember(type) { mutableStateOf(initialCached.size) }
+    var err by remember(type) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(type) {
-        options = runCatching { api.getOptions() }.getOrDefault(emptyMap())
+        if (options.isEmpty()) {
+            options = runCatching { api.getOptions() }.getOrDefault(emptyMap())
+        }
     }
-
-    val genreChoices = options[type]?.get(cat).orEmpty()
 
     suspend fun load(reset: Boolean) {
         if (loading) return
-        loading = true
-        err = ""
         val nextSkip = if (reset) 0 else skip
         val useGenre = if (cat == "year" && genre.isEmpty()) genreChoices.firstOrNull().orEmpty() else genre
+        if (reset) {
+            api.peekCatalog(type, cat, useGenre, 0)?.let { cached ->
+                items.clear()
+                items.addAll(cached)
+                if (spotlight == null || cached.none { it.id == spotlight?.id }) {
+                    spotlight = cached.firstOrNull()
+                }
+                skip = cached.size
+                hasMore = cached.size >= 20
+                err = ""
+                return
+            }
+        }
+        loading = true
+        err = ""
         try {
             val got = api.getCatalog(type, cat, useGenre, nextSkip)
             if (reset) {
@@ -299,7 +379,7 @@ fun BrowseScreen(
         loading = false
     }
 
-    LaunchedEffect(type, cat, genre, options) {
+    LaunchedEffect(type, cat, effectiveGenre) {
         load(reset = true)
     }
 
@@ -346,10 +426,9 @@ fun BrowseScreen(
                     }
                 }
                 items(genreChoices) { g ->
-                    val effective = if (cat == "year" && genre.isEmpty()) genreChoices.firstOrNull().orEmpty() else genre
                     CompactPill(
                         label = g,
-                        selected = effective == g,
+                        selected = effectiveGenre == g,
                         onClick = { genre = g },
                     )
                 }
@@ -363,6 +442,7 @@ fun BrowseScreen(
             }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(gridMinW),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -383,7 +463,10 @@ fun BrowseScreen(
                             if (loading) {
                                 CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
                             } else {
-                                OutlinedButton(onClick = { scope.launch { load(reset = false) } }) {
+                                OutlinedButton(
+                                    onClick = { scope.launch { load(reset = false) } },
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(20.dp)),
+                                ) {
                                     Text("Load more")
                                 }
                             }
@@ -399,33 +482,44 @@ fun BrowseScreen(
 fun SearchScreen(
     api: ReelpeerApi,
     isKids: Boolean,
+    state: SearchState,
     onOpenTitle: (String, String, Int?, Int?) -> Unit,
     onPlayStream: (StreamItem, PlayContext?) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var recent by remember { mutableStateOf<List<String>>(emptyList()) }
-    var titles by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var streams by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var searchedQ by remember { mutableStateOf("") }
-    var streamErr by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val inputFocus = remember { FocusRequester() }
+    val searchBtnFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        recent = runCatching { api.getRecent() }.getOrDefault(emptyList())
+        api.peekRecent()?.let { if (state.recent.isEmpty()) state.recent = it }
+        runCatching { api.getRecent() }.onSuccess { state.recent = it }
+    }
+
+    // Re-anchor focus inside Search after TV on-screen keyboard finishes dismissing
+    LaunchedEffect(state.searchedQ) {
+        if (state.searchedQ.isNotBlank()) {
+            delay(100)
+            runCatching { searchBtnFocus.requestFocus() }
+        }
     }
 
     fun run(qRaw: String) {
         val q = qRaw.trim()
         if (q.isEmpty()) return
-        query = q
-        searchedQ = q
-        searching = true
-        streamErr = ""
-        titles = emptyList()
-        streams = emptyList()
-        val nextRecent = (listOf(q) + recent.filterNot { it.equals(q, ignoreCase = true) }).take(8)
-        recent = nextRecent
+        // Anchor focus inside Search BEFORE hiding recent chips / switching to loading state
+        // so Android TV never drops focus back to the Home icon on the left rail.
+        keyboard?.hide()
+        runCatching { searchBtnFocus.requestFocus() }
+
+        state.query = q
+        state.searchedQ = q
+        state.searching = true
+        state.streamErr = ""
+        state.titles = emptyList()
+        state.streams = emptyList()
+        val nextRecent = (listOf(q) + state.recent.filterNot { it.equals(q, ignoreCase = true) }).take(8)
+        state.recent = nextRecent
         scope.launch {
             launch { runCatching { api.setRecent(nextRecent) } }
             val mDef = async { runCatching { api.getCatalog("movie", search = q) }.getOrDefault(emptyList()) }
@@ -436,57 +530,89 @@ fun SearchScreen(
             } else null
 
             val merged = mDef.await().take(12) + sDef.await().take(8) + aDef.await().take(8)
-            titles = merged
+            // Ignore stale responses if the user started another search or cleared
+            if (state.searchedQ != q) return@launch
+            state.titles = merged
             if (stDef != null) {
                 stDef.await()
-                    .onSuccess { streams = it }
-                    .onFailure { streamErr = it.message ?: "Stream search failed" }
+                    .onSuccess { if (state.searchedQ == q) state.streams = it }
+                    .onFailure { if (state.searchedQ == q) state.streamErr = it.message ?: "Stream search failed" }
             }
-            searching = false
+            if (state.searchedQ == q) state.searching = false
         }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                value = state.query,
+                onValueChange = { state.query = it },
                 placeholder = {
                     Text(if (isKids) "Search kid-friendly titles" else "Search movies, shows, anime or releases")
                 },
                 singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                leadingIcon = {
+                    IconButton(
+                        onClick = { run(state.query) },
+                        modifier = Modifier.tvFocusRing(CircleShape),
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = "Search")
+                    }
+                },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = {
-                            query = ""
-                            searchedQ = ""
-                            titles = emptyList()
-                            streams = emptyList()
-                        }) {
+                    if (state.query.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                state.clear()
+                                runCatching { inputFocus.requestFocus() }
+                            },
+                            modifier = Modifier.tvFocusRing(CircleShape),
+                        ) {
                             Icon(Icons.Default.Close, contentDescription = "Clear")
                         }
                     }
                 },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { run(query) }),
-                modifier = Modifier.weight(1f),
+                keyboardActions = KeyboardActions(onSearch = { run(state.query) }),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(inputFocus)
+                    .onPreviewKeyEvent { ev ->
+                        val isSubmit = ev.key == Key.Enter || ev.key == Key.NumPadEnter || ev.key == Key.Search
+                        if (isSubmit) {
+                            if (ev.type == KeyEventType.KeyUp) run(state.query)
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
-            Button(onClick = { run(query) }, modifier = Modifier.height(52.dp)) {
-                Text("Search")
+            val btnShape = remember { RoundedCornerShape(12.dp) }
+            Button(
+                onClick = { run(state.query) },
+                shape = btnShape,
+                modifier = Modifier
+                    .height(52.dp)
+                    .focusRequester(searchBtnFocus)
+                    .tvFocusRing(btnShape),
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Search", fontWeight = FontWeight.SemiBold)
             }
         }
 
-        if (recent.isNotEmpty() && searchedQ.isEmpty()) {
+        if (state.recent.isNotEmpty() && state.searchedQ.isEmpty()) {
             Spacer(Modifier.height(10.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(recent) { r ->
+                items(state.recent, key = { it }) { r ->
+                    val chipShape = remember { RoundedCornerShape(16.dp) }
                     Surface(
                         color = RpColors.Card,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = chipShape,
                         border = BorderStroke(1.dp, RpColors.Line),
                         modifier = Modifier
-                            .tvFocusRing(RoundedCornerShape(16.dp))
+                            .tvFocusRing(chipShape)
                             .clickable { run(r) },
                     ) {
                         Text(r, color = RpColors.Ink, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
@@ -497,11 +623,17 @@ fun SearchScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        if (searching && titles.isEmpty() && streams.isEmpty()) {
+        if (state.searching && state.titles.isEmpty() && state.streams.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(color = RpColors.Accent)
+                    Text("Searching for \"${state.searchedQ}\"…", color = RpColors.Mute, fontSize = 13.sp)
+                }
             }
-        } else if (searchedQ.isEmpty()) {
+        } else if (state.searchedQ.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Search a title, or browse Movies, TV shows and Anime.", color = RpColors.Mute)
             }
@@ -510,32 +642,32 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                if (titles.isNotEmpty()) {
+                if (state.titles.isNotEmpty()) {
                     item {
-                        SectionHeader("Titles", count = "${titles.size}")
+                        SectionHeader("Titles", count = "${state.titles.size}")
                         Spacer(Modifier.height(6.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(titles, key = { "${it.type}:${it.id}" }) { it ->
+                            items(state.titles, key = { "${it.type}:${it.id}" }) { it ->
                                 PosterCard(it, onClick = { onOpenTitle(it.type, it.id, null, null) })
                             }
                         }
                     }
-                } else if (isKids && !searching) {
+                } else if (isKids && !state.searching) {
                     item {
-                        Text("No kid-friendly titles found for \"$searchedQ\".", color = RpColors.Mute)
+                        Text("No kid-friendly titles found for \"${state.searchedQ}\".", color = RpColors.Mute)
                     }
                 }
 
                 if (!isKids) {
                     item {
-                        SectionHeader("All streams", count = if (searching) "Searching…" else "${streams.size}")
+                        SectionHeader("All streams", count = if (state.searching) "Searching…" else "${state.streams.size}")
                     }
-                    if (streamErr.isNotBlank()) {
-                        item { Text(streamErr, color = RpColors.Bad, fontSize = 13.sp) }
-                    } else if (!searching && streams.isEmpty()) {
+                    if (state.streamErr.isNotBlank()) {
+                        item { Text(state.streamErr, color = RpColors.Bad, fontSize = 13.sp) }
+                    } else if (!state.searching && state.streams.isEmpty()) {
                         item { Text("No torrent streams found.", color = RpColors.Mute, fontSize = 13.sp) }
                     } else {
-                        items(streams.take(40), key = { it.hash.ifBlank { it.title } }) { st ->
+                        items(state.streams.take(40), key = { it.hash.ifBlank { it.title } }) { st ->
                             StreamRow(st) { onPlayStream(st, null) }
                         }
                     }

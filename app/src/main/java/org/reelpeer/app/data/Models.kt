@@ -21,6 +21,7 @@ data class Profile(
     val role: String = "member",
     val maturity: String = "all",
     @SerialName("has_pin") val hasPin: Boolean = false,
+    val avatar: String = "",
 )
 
 @Serializable

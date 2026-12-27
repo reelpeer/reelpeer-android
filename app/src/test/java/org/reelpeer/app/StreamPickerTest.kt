@@ -1,5 +1,6 @@
 package org.reelpeer.app
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -7,8 +8,11 @@ import org.junit.Test
 import org.reelpeer.app.data.AppPrefs
 import org.reelpeer.app.data.PlayContext
 import org.reelpeer.app.data.PlaybackPrefs
+import org.reelpeer.app.data.Profile
 import org.reelpeer.app.data.StreamItem
 import org.reelpeer.app.data.StreamPicker
+import org.reelpeer.app.ui.AVATAR_MAP
+import org.reelpeer.app.ui.AVATAR_PRESETS
 
 class StreamPickerTest {
     @Test
@@ -65,5 +69,18 @@ class StreamPickerTest {
     fun animeBaseStripsSeasonSuffix() {
         assertEquals("Frieren", StreamPicker.animeBase("Frieren 2nd Season: Beyond"))
         assertEquals("Demo Show", StreamPicker.animeBase("Demo Show S2"))
+    }
+
+    @Test
+    fun profileAvatarDeserializesAndPresetsAreUnique() {
+        val json = Json { ignoreUnknownKeys = true }
+        val withAv = json.decodeFromString<Profile>("""{"id":"u1","name":"Alice","role":"admin","avatar":"fox"}""")
+        assertEquals("fox", withAv.avatar)
+        val withoutAv = json.decodeFromString<Profile>("""{"id":"u2","name":"Bob"}""")
+        assertEquals("", withoutAv.avatar)
+        assertEquals(17, AVATAR_PRESETS.size)
+        assertEquals(17, AVATAR_MAP.size)
+        assertNotNull(AVATAR_MAP["fox"])
+        assertNotNull(AVATAR_MAP[""])
     }
 }

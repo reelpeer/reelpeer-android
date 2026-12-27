@@ -18,7 +18,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+private data class CacheEntry<T>(val value: T, val storedAtMs: Long) {
+    fun isFresh(ttlMs: Long): Boolean = System.currentTimeMillis() - storedAtMs < ttlMs
+}
 
 class ApiException(
     val code: Int,
@@ -75,6 +80,49 @@ class ReelpeerApi(private val prefs: AppPrefs) {
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private val cacheTtlMs = 5L * 60L * 1000L
+    private val catalogCache = ConcurrentHashMap<String, CacheEntry<List<CatalogItem>>>()
+    private val metaCache = ConcurrentHashMap<String, CacheEntry<TitleMeta>>()
+    @Volatile private var optionsCache: CacheEntry<Map<String, Map<String, List<String>>>>? = null
+    @Volatile private var upNextCache: List<ProgressItem>? = null
+    @Volatile private var watchlistCache: List<WatchlistItem>? = null
+    @Volatile private var recentCache: List<String>? = null
+
+    private fun catalogKey(type: String, cat: String, genre: String, skip: Int, search: String): String =
+        "$type|$cat|$genre|$skip|$search"
+
+    fun clearCache() {
+        catalogCache.clear()
+        metaCache.clear()
+        optionsCache = null
+        upNextCache = null
+        watchlistCache = null
+        recentCache = null
+    }
+
+    fun peekCatalog(
+        type: String,
+        cat: String = "top",
+        genre: String = "",
+        skip: Int = 0,
+        search: String = "",
+    ): List<CatalogItem>? =
+        catalogCache[catalogKey(type, cat, genre, skip, search)]
+            ?.takeIf { it.isFresh(cacheTtlMs) }
+            ?.value
+
+    fun peekMeta(type: String, id: String): TitleMeta? =
+        metaCache["$type:$id"]?.takeIf { it.isFresh(cacheTtlMs) }?.value
+
+    fun peekOptions(): Map<String, Map<String, List<String>>>? =
+        optionsCache?.takeIf { it.isFresh(cacheTtlMs) }?.value
+
+    fun peekUpNext(): List<ProgressItem>? = upNextCache
+
+    fun peekWatchlist(): List<WatchlistItem>? = watchlistCache
+
+    fun peekRecent(): List<String>? = recentCache
 
     val baseUrl: String
         get() = prefs.serverUrl
@@ -151,7 +199,9 @@ class ReelpeerApi(private val prefs: AppPrefs) {
             put("id", id)
             if (!pin.isNullOrBlank()) put("pin", pin)
         }
-        return post<SessionResponse>("/api/session", body).user
+        val user = post<SessionResponse>("/api/session", body).user
+        clearCache()
+        return user
     }
 
     suspend fun createFirstProfile(name: String): Profile {
@@ -159,12 +209,24 @@ class ReelpeerApi(private val prefs: AppPrefs) {
             put("name", name)
             put("role", "admin")
         }
-        return post("/api/users", body)
+        val user = post<Profile>("/api/users", body)
+        clearCache()
+        return user
     }
+
+    suspend fun updateMyAvatar(avatar: String): Profile =
+        post("/api/me/avatar", buildJsonObject { put("avatar", avatar) })
 
     // ---- Catalogue & Search ----
 
-    suspend fun getOptions(): Map<String, Map<String, List<String>>> = get("/api/options")
+    suspend fun getOptions(force: Boolean = false): Map<String, Map<String, List<String>>> {
+        if (!force) {
+            peekOptions()?.let { return it }
+        }
+        val got = get<Map<String, Map<String, List<String>>>>("/api/options")
+        optionsCache = CacheEntry(got, System.currentTimeMillis())
+        return got
+    }
 
     suspend fun getCatalog(
         type: String,
@@ -172,7 +234,12 @@ class ReelpeerApi(private val prefs: AppPrefs) {
         genre: String = "",
         skip: Int = 0,
         search: String = "",
+        force: Boolean = false,
     ): List<CatalogItem> {
+        val key = catalogKey(type, cat, genre, skip, search)
+        if (!force && search.isEmpty()) {
+            catalogCache[key]?.takeIf { it.isFresh(cacheTtlMs) }?.let { return it.value }
+        }
         val q = buildString {
             append("/api/catalog?type=").append(enc(type))
             append("&cat=").append(enc(cat))
@@ -180,11 +247,22 @@ class ReelpeerApi(private val prefs: AppPrefs) {
             if (skip > 0) append("&skip=").append(skip)
             if (search.isNotEmpty()) append("&search=").append(enc(search))
         }
-        return get(q)
+        val got = get<List<CatalogItem>>(q)
+        if (search.isEmpty()) {
+            catalogCache[key] = CacheEntry(got, System.currentTimeMillis())
+        }
+        return got
     }
 
-    suspend fun getMeta(type: String, id: String): TitleMeta =
-        get("/api/meta?type=${enc(type)}&id=${enc(id)}")
+    suspend fun getMeta(type: String, id: String, force: Boolean = false): TitleMeta {
+        val key = "$type:$id"
+        if (!force) {
+            metaCache[key]?.takeIf { it.isFresh(cacheTtlMs) }?.let { return it.value }
+        }
+        val got = get<TitleMeta>("/api/meta?type=${enc(type)}&id=${enc(id)}")
+        metaCache[key] = CacheEntry(got, System.currentTimeMillis())
+        return got
+    }
 
     suspend fun searchStreams(q: String): List<StreamItem> =
         get("/api/search?q=${enc(q)}")
@@ -270,7 +348,11 @@ class ReelpeerApi(private val prefs: AppPrefs) {
 
     // ---- Personal state ----
 
-    suspend fun getUpNext(): List<ProgressItem> = get("/api/upnext")
+    suspend fun getUpNext(): List<ProgressItem> {
+        val got = get<List<ProgressItem>>("/api/upnext")
+        upNextCache = got
+        return got
+    }
 
     suspend fun getProgress(): List<ProgressItem> = get("/api/progress")
 
@@ -283,7 +365,11 @@ class ReelpeerApi(private val prefs: AppPrefs) {
         return post("/api/progress", body)
     }
 
-    suspend fun getWatchlist(): List<WatchlistItem> = get("/api/watchlist")
+    suspend fun getWatchlist(): List<WatchlistItem> {
+        val got = get<List<WatchlistItem>>("/api/watchlist")
+        watchlistCache = got
+        return got
+    }
 
     suspend fun setWatchlist(item: CatalogItem, on: Boolean): List<WatchlistItem> {
         val body = buildJsonObject {
@@ -296,14 +382,22 @@ class ReelpeerApi(private val prefs: AppPrefs) {
             })
             put("on", on)
         }
-        return post("/api/watchlist", body)
+        val got = post<List<WatchlistItem>>("/api/watchlist", body)
+        watchlistCache = got
+        return got
     }
 
-    suspend fun getRecent(): List<String> = get("/api/recent")
+    suspend fun getRecent(): List<String> {
+        val got = get<List<String>>("/api/recent")
+        recentCache = got
+        return got
+    }
 
     suspend fun setRecent(items: List<String>): List<String> {
         val arr = kotlinx.serialization.json.JsonArray(items.map { JsonPrimitive(it) })
-        return post("/api/recent", buildJsonObject { put("items", arr) })
+        val got = post<List<String>>("/api/recent", buildJsonObject { put("items", arr) })
+        recentCache = got
+        return got
     }
 
     suspend fun getSettings(): SettingsResponse = get("/api/settings")

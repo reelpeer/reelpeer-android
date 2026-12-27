@@ -84,11 +84,15 @@ fun TitleScreen(
     onBack: () -> Unit,
     onPlayStream: (StreamItem, NextEpisodeHint?, PlayContext?) -> Unit,
 ) {
-    var meta by remember(type, id) { mutableStateOf<TitleMeta?>(null) }
+    var meta by remember(type, id) { mutableStateOf(api.peekMeta(type, id)) }
     var err by remember(type, id) { mutableStateOf("") }
-    var inWatchlist by remember(type, id) { mutableStateOf(false) }
+    var inWatchlist by remember(type, id) {
+        mutableStateOf(api.peekWatchlist()?.any { it.key == "$type:$id" } == true)
+    }
     var progressMap by remember(type, id) { mutableStateOf<Map<String, ProgressItem>>(emptyMap()) }
-    var selectedSeason by remember(type, id, initialSeason) { mutableStateOf(initialSeason) }
+    var selectedSeason by remember(type, id, initialSeason) {
+        mutableStateOf(initialSeason ?: api.peekMeta(type, id)?.seasons?.firstOrNull()?.season)
+    }
 
     // Movie streams
     var movieStreams by remember(type, id) { mutableStateOf<List<StreamItem>?>(null) }
@@ -170,7 +174,6 @@ fun TitleScreen(
 
     LaunchedEffect(type, id) {
         err = ""
-        meta = null
         movieStreams = null
         try {
             val m = api.getMeta(type, id)
